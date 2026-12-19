@@ -97,13 +97,6 @@ https://github.com/GingerPrivacy/GingerWallet/blob/master/CONTRIBUTING.md
 
 ---
 
-## Security
-
-If you believe you found a security issue, avoid opening a public issue.  
-Use GitHub Security Advisories (if enabled) or contact the maintainers privately.
-
----
-
 ## License
 
 See the `LICENSE` file in this repository.
