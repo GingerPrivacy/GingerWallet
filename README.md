@@ -1,3 +1,12 @@
+> [!WARNING]
+> **Ginger Wallet is shutting down. Version 2.0.27 is the final release.**
+>
+> The [CoinJoin coordinator stops on January 7, 2027, and the backend on January 28, 2027](https://bitcointalk.org/index.php?topic=5501302.msg67448035#msg67448035). After the backend shuts down, Ginger can no longer reliably sync your balance and transaction history.
+>
+> **Check your backup now, especially if you use [Ginger 2FA](https://docs.gingerwallet.io/using-ginger/2fa/).** Ginger needs its 2FA service to open protected wallet files. Make sure you can access your bitcoin in another wallet while Ginger still works. Never share your recovery words or enter them on a website.
+>
+> [How to check your backup and switch wallets](https://medium.com/@molnardavid84/ginger-wallet-is-shutting-down-what-happens-to-my-bitcoin-0de42c5d832b)
+
 <p align="center">
 <img width="1486" height="853" alt="main" src="https://github.com/user-attachments/assets/5a0b803c-80c3-439b-8f78-6f33da90a45f" />
 </p>
@@ -21,7 +30,7 @@
   <span> | </span>
   <a href="https://api.gingerwallet.io/swagger">API</a>
   <span> | </span>
-  <a href="https://github.com/GingerPrivacy/GingerWallet/discussions/5185">Support</a>
+  <a href="https://github.com/GingerPrivacy/GingerWallet/discussions">Discussions</a>
   <span> | </span>
   <a href="https://github.com/GingerPrivacy/GingerWallet/blob/master/PGP.txt">PGP</a>
 </h3>
@@ -38,10 +47,7 @@ The goal is to provide a reliable and privacy-aware user experience while keepin
 
 ## Downloads
 
-Official release binaries are available in the GitHub **Releases** section.
-
-There are no pre-releases.  
-You can always build the latest version directly from the `master` branch.
+The [final release](https://github.com/GingerPrivacy/GingerWallet/releases/tag/v2.0.27) remains available for existing users. Choose a maintained wallet for new installations.
 
 ---
 
