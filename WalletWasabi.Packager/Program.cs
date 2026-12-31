@@ -562,10 +562,10 @@ public static class Program
 				const string Shebang = "#!/usr/bin/env sh\n";
 				var wasabiStarterScriptPath = Path.Combine(debUsrLocalBinFolderPath, $"{ExecutableName}");
 				var wasabiStarterScriptContent = Shebang +
-					$"{linuxWasabiWalletFolder.TrimEnd('/')}/{ExecutableName} $@\n";
+					$"{linuxWasabiWalletFolder.TrimEnd('/')}/{ExecutableName} \"$@\"\n";
 				var wasabiDaemonStarterScriptPath = Path.Combine(debUsrLocalBinFolderPath, $"{DaemonExecutableName}");
 				var wasabiDaemonStarterScriptContent = Shebang +
-					$"{linuxWasabiWalletFolder.TrimEnd('/')}/{DaemonExecutableName} $@\n";
+					$"{linuxWasabiWalletFolder.TrimEnd('/')}/{DaemonExecutableName} \"$@\"\n";
 
 				File.WriteAllText(wasabiStarterScriptPath, wasabiStarterScriptContent, Encoding.ASCII);
 				File.WriteAllText(wasabiDaemonStarterScriptPath, wasabiDaemonStarterScriptContent, Encoding.ASCII);

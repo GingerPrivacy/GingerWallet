@@ -13,7 +13,7 @@ namespace WalletWasabi.Services;
 
 public class TwoFactorAuthenticationService
 {
-	private string SecretFileName => "2fa_info.gws";
+	internal const string SecretFileName = "2fa_info.gws";
 	private static string SecretFilePath { get; set; }
 
 	public TwoFactorAuthenticationService(WalletDirectories walletDirectories, WasabiClient wasabiClient)

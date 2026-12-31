@@ -10,6 +10,11 @@ public class Program
 {
 	public static async Task<int> Main(string[] args)
 	{
+		if (WasabiWalletExportCommand.TryRun(args) is { } result)
+		{
+			return result;
+		}
+
 		var app = WasabiAppBuilder
 			.Create("Wasabi Daemon", args)
 			.EnsureSingleInstance()
