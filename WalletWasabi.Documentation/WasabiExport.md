@@ -41,22 +41,3 @@ Mainnet and watch-only RegTest wallets are supported. A wallet that fails to exp
 Ginger leaves the imported wallet file and scan height unchanged. It adds missing transactions for the selected wallet and merges only the labels of existing transactions, including pending payments. Other wallets in Wasabi may share those transactions and see the merged labels. If a new transaction conflicts with an existing spend, the copy stops. If the operation is interrupted, restore the backup before using Wasabi.
 
 For a custom data folder, `--datadir=...` selects the Ginger source. `--wasabidatadir=...` selects the Wasabi destination and takes precedence over `WASABI_DATADIR`.
-
-## Offline compatibility check
-
-Use an unchanged [Wasabi v2.8.5 checkout](https://github.com/WalletWasabi/WalletWasabi/tree/v2.8.5) at commit `86ea7242ca218c1d576db2756bb22dc165cc7325`. Run from the Ginger checkout. The fixture and verifier use separate assemblies and synthetic wallets.
-
-```powershell
-$wasabi = (Resolve-Path ../WalletWasabi).Path
-$test = Join-Path ([System.IO.Path]::GetTempPath()) ([System.IO.Path]::GetRandomFileName())
-$check = "Contrib/WasabiImportCheck"
-dotnet run --project "$check/Fixture" -- "$test/Ginger"
-dotnet run --project WalletWasabi.Daemon -- "--datadir=$test/Ginger" --exportwasabi Test
-$export = "$test/Ginger/export/Test.json"
-dotnet run --project $check "-p:WasabiRoot=$wasabi" -- "$test/Ginger" $export "$test/Fresh"
-dotnet run --project $check "-p:WasabiRoot=$wasabi" -- "$test/Ginger" $export "$test/Seeded" seeded
-dotnet run --project WalletWasabi.Daemon -- "--datadir=$test/Ginger" "--wasabidatadir=$test/Seeded" --copytowasabi Test
-dotnet run --project $check "-p:WasabiRoot=$wasabi" -- "$test/Ginger" $export "$test/Seeded" direct
-```
-
-The import checks replay raw transactions offline and verify the resulting history and missing labels in the log. The seeded check simulates a completed scan. The direct check reopens that same wallet and checks the merged labels in the transaction history. For a watch-only wallet, use a fresh directory, append `RegTest` to the fixture command and add `--network=RegTest` to both Ginger commands.
