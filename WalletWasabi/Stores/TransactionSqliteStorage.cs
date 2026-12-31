@@ -134,7 +134,7 @@ public class TransactionSqliteStorage : IDisposable
 	}
 
 	// Wasabi v2.8.5 uses the same schema. A txid can be confirmed in one client and pending in the other.
-	internal void MergeWalletTransactions(string mempoolPath, IEnumerable<SmartTransaction> transactions, Action publishWallet)
+	internal void MergeWalletTransactions(string mempoolPath, IEnumerable<SmartTransaction> transactions)
 	{
 		using var attach = Connection.CreateCommand();
 		attach.CommandText = "ATTACH DATABASE $path AS mempool";
@@ -160,8 +160,6 @@ public class TransactionSqliteStorage : IDisposable
 				""");
 		}
 
-		// A failed rename must also roll back changes to both transaction stores.
-		publishWallet();
 		transaction.Commit();
 	}
 

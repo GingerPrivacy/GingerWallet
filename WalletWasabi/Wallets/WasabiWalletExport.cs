@@ -29,7 +29,7 @@ public sealed class WasabiWalletExport(string dataDir, Network network)
 			var (wallet, keys) = ReadWallet(walletFile);
 			var (transactions, labeled, missing) = _history.ApplyLabels(keys);
 			using var wasabiLock = wasabiDataDir is null ? null : LockWasabi(wasabiDataDir);
-			var destination = wasabiDataDir is null ? path + ".json" : GetWasabiWalletPath(wasabiDataDir, name, wallet);
+			var destination = wasabiDataDir is null ? path + ".json" : FindImportedWallet(wasabiDataDir, wallet);
 			JsonSerializer.Serialize(log, new
 			{
 				Wallet = name,
@@ -42,16 +42,15 @@ public sealed class WasabiWalletExport(string dataDir, Network network)
 			}, KeyManager.JsonOptions);
 			log.Flush();
 
-			// Publish only a completely written wallet. Never replace an existing export.
-			var temp = Path.Combine(Path.GetDirectoryName(destination)!, Path.GetRandomFileName());
-			var stream = CreateFile(temp);
-			bool published = false;
-			void Publish()
+			if (wasabiDataDir is not null)
 			{
-				File.Move(temp, destination);
-				published = true;
+				// Wasabi owns the imported wallet and its scan height. Only update the transaction stores.
+				new WasabiTransactionHistory(wasabiDataDir, network).Merge(transactions);
+				return destination;
 			}
 
+			var temp = Path.Combine(_output, Path.GetRandomFileName());
+			var stream = CreateFile(temp);
 			try
 			{
 				using (stream)
@@ -59,19 +58,11 @@ public sealed class WasabiWalletExport(string dataDir, Network network)
 					WriteWallet(stream, wallet, keys);
 				}
 
-				if (wasabiDataDir is not null && transactions.Length > 0)
-				{
-					new WasabiTransactionHistory(wasabiDataDir, network).Merge(transactions, Publish);
-				}
-				else
-				{
-					Publish();
-				}
+				File.Move(temp, destination);
 			}
 			catch
 			{
-				// If COMMIT failed, remove only the wallet we just published.
-				File.Delete(published ? destination : temp);
+				File.Delete(temp);
 				throw;
 			}
 
@@ -94,10 +85,14 @@ public sealed class WasabiWalletExport(string dataDir, Network network)
 
 	private static FileStream LockWasabi(string directory)
 	{
-		Directory.CreateDirectory(directory);
+		if (!Directory.Exists(directory))
+		{
+			throw new InvalidDataException("Wasabi data folder not found. Import and sync this wallet in Wasabi first.");
+		}
+
 		try
 		{
-			// Hold the same lock as Wasabi v2.8.5's SingleInstanceChecker until the wallet is published.
+			// Hold the same lock as Wasabi v2.8.5's SingleInstanceChecker throughout the merge.
 			return new FileStream(Path.Combine(directory, ".wasabi-lock"), FileMode.CreateNew, FileAccess.ReadWrite,
 				FileShare.None, 1, FileOptions.DeleteOnClose);
 		}
@@ -107,31 +102,33 @@ public sealed class WasabiWalletExport(string dataDir, Network network)
 		}
 	}
 
-	private string GetWasabiWalletPath(string directory, string name, KeyManager wallet)
+	private string FindImportedWallet(string directory, KeyManager wallet)
 	{
-		string folder = Path.Combine(directory, WalletDirectories.WalletsDirName, network == Network.Main ? "" : network.Name);
-		string destination = Path.Combine(folder, name + ".json");
-		if (!WalletGenerator.ValidateWalletName(name) || name.Trim() != name || name.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ||
-			Path.Exists(destination) || Path.Exists(destination + ".old") || Path.Exists(destination + ".new"))
-		{
-			throw new InvalidDataException("The wallet name is invalid or already taken in Wasabi.");
-		}
+		var folder = Path.Combine(directory, WalletDirectories.WalletsDirName, network == Network.Main ? "" : network.Name);
+		var segwit = wallet.SegwitExtPubKey.GetWif(Network.Main).ToWif();
+		var taproot = wallet.TaprootExtPubKey?.GetWif(Network.Main).ToWif();
 
-		Directory.CreateDirectory(folder);
-		foreach (var file in Directory.EnumerateFiles(folder, "*.json"))
+		// The user may have picked a different name in Wasabi. A fingerprint alone is not unique.
+		foreach (var file in Directory.Exists(folder) ? Directory.EnumerateFiles(folder, "*.json") : [])
 		{
 			using var stream = File.OpenRead(file);
 			using var json = JsonDocument.Parse(stream);
 			var root = json.RootElement;
-			if ((wallet.MasterFingerprint is { } fingerprint && root.TryGetProperty("MasterFingerprint", out var fp) &&
-				string.Equals(fp.GetString(), fingerprint.ToString(), StringComparison.OrdinalIgnoreCase)) ||
-				root.GetProperty("ExtPubKey").GetString() == wallet.SegwitExtPubKey.GetWif(Network.Main).ToWif())
+			if (root.GetProperty("ExtPubKey").GetString() != segwit ||
+				(taproot is not null && (!root.TryGetProperty("TaprootExtPubKey", out var tr) || tr.GetString() != taproot)))
 			{
-				throw new InvalidDataException("This wallet already exists in Wasabi.");
+				continue;
+			}
+
+			var state = root.GetProperty("BlockchainState");
+			if (state.GetProperty("Network").GetString() == network.Name)
+			{
+				WasabiTransactionHistory.CheckSync(directory, network, state.GetProperty("Height").GetString());
+				return file;
 			}
 		}
 
-		return destination;
+		throw new InvalidDataException("No matching wallet in Wasabi. Import the exported JSON and let the wallet finish syncing first.");
 	}
 
 	private (KeyManager Wallet, HdPubKey[] Keys) ReadWallet(string walletFile)

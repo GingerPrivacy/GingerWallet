@@ -5,6 +5,8 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using WalletWasabi.Blockchain.Analysis.Clustering;
+using WalletWasabi.Blockchain.BlockFilters;
+using WalletWasabi.Blockchain.Blocks;
 using WalletWasabi.Blockchain.Keys;
 using WalletWasabi.Blockchain.Transactions;
 using WalletWasabi.Helpers;
@@ -108,8 +110,38 @@ internal sealed class WasabiTransactionHistory(string directory, Network network
 		}
 	}
 
-	public void Merge(SmartTransaction[] transactions, Action publishWallet)
+	// Wasabi v2.8.5 saves the last processed height minus 101. This can detect an
+	// unfinished local scan, but only the running Wasabi client knows the network tip.
+	public static void CheckSync(string directory, Network network, string? height)
 	{
+		var index = Path.Combine(directory, "BitcoinStore", network.Name, "IndexStore", "IndexStore.sqlite");
+		const string message = "Open the imported wallet in Wasabi, let it finish syncing, then quit Wasabi and retry.";
+		if (!File.Exists(index) || !int.TryParse(height, out var savedHeight))
+		{
+			throw new InvalidDataException(message);
+		}
+
+		using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+		{
+			DataSource = index, Mode = SqliteOpenMode.ReadOnly, Pooling = false
+		}.ConnectionString);
+		connection.Open();
+		using var command = connection.CreateCommand();
+		command.CommandText = "SELECT MAX(block_height) FROM filter";
+		var firstHeight = SmartHeader.GetStartingHeader(network, IndexType.SegwitTaproot).Height;
+		if (command.ExecuteScalar() is not long tip || tip <= firstHeight || savedHeight != Math.Max(0, tip - 101))
+		{
+			throw new InvalidDataException(message);
+		}
+	}
+
+	public void Merge(SmartTransaction[] transactions)
+	{
+		if (transactions.Length == 0)
+		{
+			return;
+		}
+
 		TransactionSqliteStorage Open(string path)
 		{
 			Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -130,7 +162,7 @@ internal sealed class WasabiTransactionHistory(string directory, Network network
 			throw new InvalidDataException("A different transaction in Wasabi spends the same output. Sync both wallets and retry.");
 		}
 
-		confirmed.MergeWalletTransactions(_mempool, transactions, publishWallet);
+		confirmed.MergeWalletTransactions(_mempool, transactions);
 	}
 
 	private IEnumerable<SmartTransaction> ReadStore(string path)

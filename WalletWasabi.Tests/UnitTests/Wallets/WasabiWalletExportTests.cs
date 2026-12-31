@@ -49,19 +49,19 @@ public class WasabiWalletExportTests
 	}
 
 	[Fact]
-	public void CopyRequiresOneNameConfirmationAndAnUnusedDestination()
+	public void CopyRequiresOneNameConfirmationAndASyncedImport()
 	{
 		var root = TestDirectory.Get();
 		var target = Path.Combine(root, "Wasabi");
 		var directory = new WalletDirectories(Network.Main, root);
 		var file = directory.GetWalletFilePaths("My Wallet").walletFilePath;
 		KeyManager.CreateNewWatchOnly(new ExtKey().Neuter(), new ExtKey().Neuter(), file);
-		File.Copy(file, directory.GetWalletFilePaths("Duplicate").walletFilePath);
+		KeyManager.CreateNewWatchOnly(new ExtKey().Neuter(), new ExtKey().Neuter(), directory.GetWalletFilePaths("Renamed").walletFilePath);
 		int? Run(string answer, params string[] names) => WasabiWalletExportCommand.TryRun(
 			[$"--datadir={root}", $"--wasabidatadir={target}", "--network=Main", "--copytowasabi", .. names], new StringReader(answer));
 
 		Assert.Equal(1, Run("yes"));
-		Assert.Equal(1, Run("yes", "My Wallet", "Duplicate"));
+		Assert.Equal(1, Run("yes", "My Wallet", "Renamed"));
 		Assert.Equal(1, Run("yes", "Unknown"));
 		Assert.Equal(1, Run("", "My Wallet"));
 		Assert.Equal(1, Run("no", "My Wallet"));
@@ -75,13 +75,20 @@ public class WasabiWalletExportTests
 			Assert.False(Directory.Exists(Path.Combine(target, "Wallets")));
 		}
 
-		Assert.Equal(0, Run("YES", "My Wallet"));
-		var result = Path.Combine(target, "Wallets", "My Wallet.json");
-		var json = File.ReadAllText(result);
-		Assert.Equal("0", JsonNode.Parse(json)!["BlockchainState"]!["Height"]!.ToString());
 		Assert.Equal(1, Run("yes", "My Wallet"));
-		Assert.Equal(1, Run("yes", "Duplicate"));
-		Assert.Equal(json, File.ReadAllText(result));
+		Assert.False(Directory.Exists(Path.Combine(target, "Wallets")));
+		var result = PrepareWasabiWallet(root, target, file);
+		var synced = File.ReadAllText(result);
+		// A wallet with the right file name but different account keys must not match.
+		Assert.Equal(1, Run("yes", "Renamed"));
+		var json = JsonNode.Parse(synced)!;
+		json["BlockchainState"]!["Height"] = "481723";
+		File.WriteAllText(result, json.ToJsonString());
+		Assert.Equal(1, Run("yes", "My Wallet"));
+		File.WriteAllText(result, synced);
+		Assert.Equal(0, Run("YES", "My Wallet"));
+		Assert.Equal(0, Run("yes", "My Wallet"));
+		Assert.Equal(synced, File.ReadAllText(result));
 		Assert.Single(Directory.GetFiles(Path.Combine(target, "Wallets")));
 	}
 
@@ -113,7 +120,10 @@ public class WasabiWalletExportTests
 			pending.BulkInsert(new SmartTransaction(second.Transaction, Height.Mempool, labels: "Local"));
 		}
 
+		var imported = PrepareWasabiWallet(root, target, file);
+		var original = File.ReadAllBytes(imported);
 		new WasabiWalletExport(root, Network.Main).Export(file, target);
+		Assert.Equal(original, File.ReadAllBytes(imported));
 		using var saved = OpenStore(target, confirmed);
 		using var mempool = OpenStore(target, "Mempool");
 		Assert.True(saved.TryGet(first.GetHash(), out var merged));
@@ -133,7 +143,7 @@ public class WasabiWalletExportTests
 	}
 
 	[Fact]
-	public void CopyRejectsConflictingSpendsAndRollsBackOnPublishFailure()
+	public void CopyRejectsConflictingSpends()
 	{
 		var root = TestDirectory.Get();
 		using var key = new Key();
@@ -147,9 +157,7 @@ public class WasabiWalletExportTests
 
 		using var other = new Key();
 		var conflict = Receipt(other.PubKey.WitHash.ScriptPubKey, 2, "Conflict");
-		Assert.Throws<InvalidDataException>(() => target.Merge([conflict], () => Assert.Fail("Unexpected wallet publication.")));
-		var update = new SmartTransaction(existing.Transaction, Height.Mempool, labels: "Extra");
-		Assert.Throws<IOException>(() => target.Merge([incoming, update], () => throw new IOException("Cannot move wallet.")));
+		Assert.Throws<InvalidDataException>(() => target.Merge([incoming, conflict]));
 		using var saved = OpenStore(root, "Mempool");
 		Assert.Single(saved.GetAllTxids());
 		Assert.True(saved.TryGet(existing.GetHash(), out var unchanged));
@@ -157,7 +165,7 @@ public class WasabiWalletExportTests
 	}
 
 	[Fact]
-	public void FailedMempoolInsertRollsBackConfirmedChangesAndDoesNotPublishWallet()
+	public void FailedMempoolInsertRollsBackConfirmedChangesAndPreservesWallet()
 	{
 		var root = TestDirectory.Get();
 		var target = Path.Combine(root, "Wasabi");
@@ -180,8 +188,10 @@ public class WasabiWalletExportTests
 		command.CommandText = """CREATE TRIGGER fail BEFORE INSERT ON "transaction" BEGIN SELECT RAISE(ABORT, 'test'); END""";
 		command.ExecuteNonQuery();
 
+		var imported = PrepareWasabiWallet(root, target, file);
+		var original = File.ReadAllBytes(imported);
 		Assert.Throws<SqliteException>(() => new WasabiWalletExport(root, Network.Main).Export(file, target));
-		Assert.Empty(Directory.GetFiles(Path.Combine(target, "Wallets")));
+		Assert.Equal(original, File.ReadAllBytes(imported));
 		Assert.False(File.Exists(Path.Combine(target, ".wasabi-lock")));
 		using var saved = OpenStore(target, confirmed);
 		Assert.True(saved.IsEmpty());
@@ -506,6 +516,24 @@ public class WasabiWalletExportTests
 		File.WriteAllText(Path.ChangeExtension(file, ".attr"), "{");
 		Assert.Throws<JsonException>(() => exporter.Export(file));
 		Assert.Empty(Directory.GetFiles(Path.Combine(root, "export"), "*.json"));
+	}
+
+	private static string PrepareWasabiWallet(string root, string target, string file)
+	{
+		var export = new WasabiWalletExport(root, Network.Main).Export(file);
+		var imported = Path.Combine(Directory.CreateDirectory(Path.Combine(target, "Wallets")).FullName, "Renamed.json");
+		var json = JsonNode.Parse(File.ReadAllText(export))!;
+		json["BlockchainState"]!["Height"] = "799901";
+		File.WriteAllText(imported, json.ToJsonString());
+
+		var directory = Directory.CreateDirectory(Path.Combine(target, "BitcoinStore", "Main", "IndexStore"));
+		var index = Path.Combine(directory.FullName, "IndexStore.sqlite");
+		using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = index, Pooling = false }.ConnectionString);
+		connection.Open();
+		using var command = connection.CreateCommand();
+		command.CommandText = "CREATE TABLE filter (block_height INTEGER PRIMARY KEY); INSERT INTO filter VALUES(800002)";
+		command.ExecuteNonQuery();
+		return imported;
 	}
 
 	private static JsonArray MissingLabels(string export) =>

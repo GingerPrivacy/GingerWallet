@@ -234,7 +234,7 @@ public class WasabiApplication
 		Console.WriteLine();
 		Console.WriteLine("Available options are:");
 		Console.WriteLine("  --exportwasabi [wallet name]     Export one wallet or all wallets to the export directory.");
-		Console.WriteLine("  --copytowasabi <wallet name>     Experimental. Copy one wallet and its transactions directly to Wasabi.");
+		Console.WriteLine("  --copytowasabi <wallet name>     Experimental. Copy transactions and labels after importing and syncing the wallet in Wasabi.");
 
 		foreach (var (parameter, hint) in Config.GetConfigOptionsMetadata().OrderBy(x => x.ParameterName))
 		{

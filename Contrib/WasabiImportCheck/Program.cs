@@ -7,6 +7,7 @@ using WalletWasabi.Blockchain.Transactions;
 using WalletWasabi.Helpers;
 using WalletWasabi.Models;
 using WalletWasabi.Services;
+using WalletWasabi.Stores;
 using WalletWasabi.Wallets;
 
 // Only the direct check opens a profile already populated by Ginger.
@@ -45,11 +46,11 @@ bool HasMissingLabel(int index, int? height, string label) =>
 if (direct)
 {
 	var folder = Path.Combine(profile, "Wallets", network == Network.Main ? "" : network.Name);
-	using var installed = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "Test.json")));
+	using var installed = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "Imported.json")));
 	if (Directory.EnumerateFiles(folder, "*.json").Count() != 1 ||
 		installed.RootElement.GetProperty("ExtPubKey").GetString() != json.RootElement.GetProperty("ExtPubKey").GetString())
 	{
-		throw new InvalidDataException("Expected only the transferred synthetic wallet.");
+		throw new InvalidDataException("Expected only the previously imported synthetic wallet.");
 	}
 }
 else if (Path.Exists(profile))
@@ -75,9 +76,11 @@ if (!direct)
 	imported.ToFile();
 }
 
-using var wallet = new WalletManager(network, paths, factory).GetWalletByName(direct ? "Test" : "Imported");
+using var wallet = new WalletManager(network, paths, factory).GetWalletByName("Imported");
 var keys = wallet.KeyManager;
-if (keys.GetNetwork() != network || keys.GetBestHeight() != FilterCheckpoints.GetWasabiGenesisFilter(network).Header.Height ||
+const uint tip = 800001;
+var expectedHeight = direct ? new Height.ChainHeight(tip - Constants.ResyncHeightMargin) : FilterCheckpoints.GetWasabiGenesisFilter(network).Header.Height;
+if (keys.GetNetwork() != network || keys.GetBestHeight() != expectedHeight ||
 	keys.DefaultReceiveScriptType != ScriptPubKeyType.TaprootBIP86 || keys.AutoCoinJoin ||
 	keys.IsWatchOnly != (network == Network.RegTest) || keys.IsHardwareWallet != (network == Network.RegTest) ||
 	!wallet.TryLogin("export-test", out _))
@@ -85,8 +88,8 @@ if (keys.GetNetwork() != network || keys.GetBestHeight() != FilterCheckpoints.Ge
 	throw new InvalidDataException("Unexpected wallet settings or login failure.");
 }
 
-var received = seeded ? "Alice, Local" : "Alice";
-string[] expected = direct ? ["Alice", "Bob", "Carol"] : [received, "", ""];
+var received = seeded || direct ? "Alice, Local" : "Alice";
+string[] expected = direct ? [received, "Bob", "Carol"] : [received, "", ""];
 if (direct)
 {
 	// Verify the stored rows before Wasabi can derive any labels from the keys.
@@ -109,6 +112,19 @@ else
 	wallet.TransactionProcessor.Process(new SmartTransaction(raw[1], new Height.ChainHeight(800001), new uint256(2UL)));
 	wallet.TransactionProcessor.Process(new SmartTransaction(raw[2], Height.Mempool));
 	wallet.TransactionProcessor.Process(new SmartTransaction(raw[3], Height.Mempool));
+	if (seeded)
+	{
+		// Record the simulated scan tip using the release's filter store and height serializer.
+		var folder = Directory.CreateDirectory(Path.Combine(profile, "BitcoinStore", network.Name, "IndexStore"));
+		using var index = BlockFilterSqliteStorage.FromFile(Path.Combine(folder.FullName, "IndexStore.sqlite"));
+		var genesis = FilterCheckpoints.GetWasabiGenesisFilter(network);
+		if (!index.TryAppend(FilterModel.Create(tip, new uint256(2UL), genesis.FilterData, uint256.One, 1700000000)))
+		{
+			throw new InvalidDataException("Cannot save the fixture filter.");
+		}
+
+		keys.SetBestHeight(tip);
+	}
 }
 
 var history = await wallet.BuildHistorySummaryAsync();
@@ -136,5 +152,5 @@ if (!keys.IsWatchOnly)
 }
 
 Console.WriteLine(direct
-	? $"Wasabi {network} direct transfer passed. The stored history retained Alice, Bob and Carol."
+	? $"Wasabi {network} transaction merge passed. The stored history retained Alice, Local, Bob and Carol."
 	: $"Wasabi {network} import passed. Received '{received}', both sends unlabeled, change 'Alice, Bob'.");

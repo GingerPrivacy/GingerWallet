@@ -54,8 +54,8 @@ public static class WasabiWalletExportCommand
 					return 1;
 				}
 
-				Console.WriteLine($"EXPERIMENTAL. Use at your own risk. This copies {wallets[0].Name} and modifies the {network.Name} transaction databases in {wasabiDir}.");
-				Console.WriteLine("Close Ginger and Wasabi and back up the entire Wasabi data folder before continuing.");
+				Console.WriteLine($"EXPERIMENTAL. Use at your own risk. This updates the {network.Name} transaction databases in {wasabiDir} for {wallets[0].Name}.");
+				Console.WriteLine("First import and fully sync this wallet in Wasabi under the same user profile. Quit both apps and back up the entire Wasabi data folder.");
 				Console.Write("Do you understand the risk and confirm you have made a backup? [y/N] ");
 				var answer = (input ?? Console.In).ReadLine()?.Trim();
 				if (!string.Equals(answer, "y", StringComparison.OrdinalIgnoreCase) && !string.Equals(answer, "yes", StringComparison.OrdinalIgnoreCase))
@@ -71,12 +71,13 @@ public static class WasabiWalletExportCommand
 				try
 				{
 					var output = exporter.Export(wallet.FullName, wasabiDir);
-					Console.WriteLine(copy ? $"Copied to {output}. Let Wasabi finish syncing." :
+					Console.WriteLine(copy ? $"Updated transactions for {output}. Reopen this wallet in Wasabi." :
 						$"Exported {output}. Check the accompanying .log for missing transaction labels.");
 				}
 				catch (Exception ex)
 				{
-					Console.Error.WriteLine($"Could not export {wallet.Name} ({ex.GetType().Name}). Check the export directory.");
+					Console.Error.WriteLine(ex is InvalidDataException ? ex.Message :
+						$"Could not export {wallet.Name} ({ex.GetType().Name}). Check the export directory.");
 					result = 1;
 				}
 			}
