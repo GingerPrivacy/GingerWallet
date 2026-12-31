@@ -15,12 +15,14 @@ public class TransactionSqliteStorage : IDisposable
 {
 	private const string AllColumns = "txid, block_height, block_hash, block_index, labels, first_seen, is_replacement, is_speedup, is_cancellation, tx";
 	private const string AllParameters = "$txid, $block_height, $block_hash, $block_index, $labels, $first_seen, $is_replacement, $is_speedup, $is_cancellation, $tx";
+	private readonly bool _readOnly;
 	private bool _disposedValue;
 
-	private TransactionSqliteStorage(SqliteConnection connection, Network network)
+	private TransactionSqliteStorage(SqliteConnection connection, Network network, bool readOnly = false)
 	{
 		Connection = connection;
 		Network = network;
+		_readOnly = readOnly;
 	}
 
 	/// <remarks>Connection cannot be accessed from multiple threads at the same time.</remarks>
@@ -33,20 +35,19 @@ public class TransactionSqliteStorage : IDisposable
 	/// <param name="dataSource">Path to the SQLite database file, or special <c>:memory:</c> string.</param>
 	/// <seealso href="https://dev.to/lefebvre/speed-up-sqlite-with-write-ahead-logging-wal-do">Write-ahead logging explained.</seealso>
 	/// <exception cref="SqliteException">If there is an issue with the operation.</exception>
-	public static TransactionSqliteStorage FromFile(string dataSource, Network network)
-	{
-		// In case there is an exception, we need to dispose things properly.
-		SqliteConnection? connectionToDispose = null;
-		TransactionSqliteStorage? storageToDispose = null;
+	public static TransactionSqliteStorage FromFile(string dataSource, Network network) =>
+		FromFile(new SqliteConnectionStringBuilder { DataSource = dataSource }, network);
 
+	internal static TransactionSqliteStorage FromFile(SqliteConnectionStringBuilder builder, Network network)
+	{
+		var connection = new SqliteConnection(builder.ConnectionString);
 		try
 		{
-			SqliteConnectionStringBuilder builder = new();
-			builder.DataSource = dataSource;
-
-			SqliteConnection connection = new(builder.ConnectionString);
-			connectionToDispose = connection;
 			connection.Open();
+			if (builder.Mode == SqliteOpenMode.ReadOnly)
+			{
+				return new TransactionSqliteStorage(connection, network, readOnly: true);
+			}
 
 			using (SqliteCommand command = connection.CreateCommand())
 			{
@@ -78,20 +79,12 @@ public class TransactionSqliteStorage : IDisposable
 				walCommand.ExecuteNonQuery();
 			}
 
-			TransactionSqliteStorage storage = new(connection, network);
-			storageToDispose = storage;
-			connectionToDispose = null;
-
-			storageToDispose = null;
-			connectionToDispose = null;
-
-			return storage;
+			return new TransactionSqliteStorage(connection, network);
 		}
-		finally
+		catch
 		{
-			storageToDispose?.Dispose();
-			connectionToDispose?.Close();
-			connectionToDispose?.Dispose();
+			connection.Dispose();
+			throw;
 		}
 	}
 
@@ -108,7 +101,6 @@ public class TransactionSqliteStorage : IDisposable
 	public int BulkInsert(IEnumerable<SmartTransaction> transactions, bool upsert = false)
 	{
 		using SqliteTransaction transaction = Connection.BeginTransaction();
-		using SqliteCommand command = Connection.CreateCommand();
 
 		string commandText;
 
@@ -136,6 +128,46 @@ public class TransactionSqliteStorage : IDisposable
 				""";
 		}
 
+		int changedRows = ExecuteInsert(transactions, commandText);
+		transaction.Commit();
+		return changedRows;
+	}
+
+	// Wasabi v2.8.5 uses the same schema. A txid can be confirmed in one client and pending in the other.
+	internal void MergeWalletTransactions(string mempoolPath, IEnumerable<SmartTransaction> transactions, Action publishWallet)
+	{
+		using var attach = Connection.CreateCommand();
+		attach.CommandText = "ATTACH DATABASE $path AS mempool";
+		attach.Parameters.AddWithValue("$path", mempoolPath);
+		attach.ExecuteNonQuery();
+
+		Connection.CreateFunction("merge_labels", (string current, string incoming) =>
+			LabelsArray.Merge(current, incoming).ToString());
+
+		using var transaction = Connection.BeginTransaction();
+		foreach (var group in transactions.GroupBy(tx => tx.Confirmed))
+		{
+			var database = group.Key ? "main" : "mempool";
+			ExecuteInsert(group, $"""
+				UPDATE main."transaction" SET labels = merge_labels(labels, $labels)
+				WHERE txid = $txid AND $labels <> '';
+				UPDATE mempool."transaction" SET labels = merge_labels(labels, $labels)
+				WHERE txid = $txid AND $labels <> '';
+				INSERT INTO {database}."transaction" ({AllColumns})
+				SELECT {AllParameters}
+				WHERE NOT EXISTS (SELECT 1 FROM main."transaction" WHERE txid = $txid)
+				  AND NOT EXISTS (SELECT 1 FROM mempool."transaction" WHERE txid = $txid);
+				""");
+		}
+
+		// A failed rename must also roll back changes to both transaction stores.
+		publishWallet();
+		transaction.Commit();
+	}
+
+	private int ExecuteInsert(IEnumerable<SmartTransaction> transactions, string commandText)
+	{
+		using SqliteCommand command = Connection.CreateCommand();
 		command.CommandText = commandText;
 
 		SqliteParameter txidParameter = CreateParameter(command, "$txid");
@@ -193,8 +225,6 @@ public class TransactionSqliteStorage : IDisposable
 				changedRows += affectedRows;
 			}
 		}
-
-		transaction.Commit();
 
 		return changedRows;
 	}
@@ -372,7 +402,7 @@ public class TransactionSqliteStorage : IDisposable
 
 	public IEnumerable<SmartTransaction> GetAll(CancellationToken cancellationToken)
 	{
-		using SqliteTransaction transaction = Connection.BeginTransaction();
+		using SqliteTransaction transaction = Connection.BeginTransaction(deferred: _readOnly);
 		using SqliteCommand command = Connection.CreateCommand();
 
 		// Note that a transaction can be in the mempool, so it does not have any specific block height assigned. However, we assign such 

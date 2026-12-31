@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<OutputType>Exe</OutputType>
+		<ImplicitUsings>enable</ImplicitUsings>
+	</PropertyGroup>
+
+	<!-- Build this separately against a checkout of WalletWasabi v2.8.5. -->
+	<ItemGroup>
+		<Compile Remove="Fixture/**/*.cs" />
+		<ProjectReference Include="$(WasabiRoot)/WalletWasabi/WalletWasabi.csproj" />
+	</ItemGroup>
+</Project>

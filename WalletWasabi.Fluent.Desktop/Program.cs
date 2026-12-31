@@ -35,6 +35,11 @@ public class Program
 	// yet and stuff might break.
 	public static async Task<int> Main(string[] args)
 	{
+		if (WasabiWalletExportCommand.TryRun(args) is { } result)
+		{
+			return result;
+		}
+
 		// Crash reporting must be before the "single instance checking".
 		Logger.CreateLogger(LogLevel.Information, LogLevel.Information, LogLevel.Information, Path.Combine(Config.DataDir, "Logs.txt"));
 		try

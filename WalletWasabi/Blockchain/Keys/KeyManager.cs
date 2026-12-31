@@ -295,7 +295,10 @@ public class KeyManager : IJsonOnSerializing, IJsonOnDeserialized
 		return km;
 	}
 
-	public static KeyManager FromFile(string filePath, string? secret = null)
+	public static KeyManager FromFile(string filePath, string? secret = null) =>
+		FromFile(filePath, secret, ignoreInvalidAttributes: true);
+
+	internal static KeyManager FromFile(string filePath, string? secret, bool ignoreInvalidAttributes)
 	{
 		filePath = Guard.NotNullOrEmptyOrWhitespace(nameof(filePath), filePath);
 
@@ -324,7 +327,6 @@ public class KeyManager : IJsonOnSerializing, IJsonOnDeserialized
 		{
 			SafeIoManager safeIoManagerAttributes = new(attributeFilePath);
 			string jsonStringAttributes = safeIoManagerAttributes.ReadAllText(Encoding.UTF8);
-			WalletAttributes? walletAttributes;
 			try
 			{
 				if (!jsonStringAttributes.Contains('{'))
@@ -332,13 +334,10 @@ public class KeyManager : IJsonOnSerializing, IJsonOnDeserialized
 					jsonStringAttributes = TwoFactorAuthenticationHelpers.DecryptString(jsonStringAttributes, km.SegwitExtPubKey.ToString(km.BlockchainState.Network));
 				}
 
-				walletAttributes = JsonSerializer.Deserialize<WalletAttributes>(jsonStringAttributes, JsonOptions);
-				if (walletAttributes is not null)
-				{
-					km.Attributes = walletAttributes;
-				}
+				km.Attributes = JsonSerializer.Deserialize<WalletAttributes>(jsonStringAttributes, JsonOptions)
+					?? throw new JsonException("Invalid wallet attributes.");
 			}
-			catch (Exception ex)
+			catch (Exception ex) when (ignoreInvalidAttributes)
 			{
 				Logger.LogInfo($"Unable to load Wallet Attributes file at: `{attributeFilePath}` is not a valid wallet attributes file or it is corrupted. ({ex.Message})");
 			}
@@ -605,6 +604,14 @@ public class KeyManager : IJsonOnSerializing, IJsonOnDeserialized
 				HdPubKeyCache.AddRangeKeys(keySource.AssertCleanKeysIndexed(view).Select(CreateHdPubKey));
 			}
 		}
+	}
+
+	internal bool CanDerive(HdPubKey key)
+	{
+		var generator = GetHdPubKeyGenerator(key.IsInternal, key.FullKeyPath.GetScriptTypeFromKeyPath());
+		return generator is not null &&
+			key.FullKeyPath.Parent == generator.KeyPath &&
+			generator.ExtPubKey.Derive((uint)key.Index).PubKey == key.PubKey;
 	}
 
 	private HdPubKeyGenerator? GetHdPubKeyGenerator(bool isInternal, ScriptPubKeyType scriptPubKeyType) =>
